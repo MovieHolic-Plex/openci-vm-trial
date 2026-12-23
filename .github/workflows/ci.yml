@@ -32,7 +32,9 @@ jobs:
         with: { path: from-pr, key: "scope-pr-${{ matrix.where }}-v1" }
       - run: |
           echo "SCOPE event=${{ github.event_name }} main-cache=${{ steps.main-cache.outputs.cache-hit || 'miss' }} pr-cache=${{ steps.pr-cache.outputs.cache-hit || 'miss' }}"
-          sudo apt-get install -y -q cowsay >/dev/null && docker run --rm hello-world | head -2
+          sudo apt-get install -y -q cowsay >/dev/null 
+          docker run --rm hello-world > hello.txt && head -2 hello.txt
+          docker run --rm -v "$PWD:/src" alpine:3 test -f /src/go.mod && echo "MOUNT ok"
           cat from-pr/f 2>/dev/null || true
           sleep "${{ inputs.sleep || '0' }}"
       - if: github.event_name == 'pull_request' && steps.pr-cache.outputs.cache-hit != 'true'
@@ -47,3 +49,15 @@ jobs:
         with: { path: from-main, key: "scope-main-${{ matrix.where }}-v1" }
       - uses: actions/upload-artifact@v4
         with: { name: "out-${{ matrix.n }}-${{ matrix.where }}", path: go.mod }
+  container:
+    strategy:
+      matrix:
+        where: ["vm-trial", "ubuntu-24.04"]
+    if: ${{ !inputs.sleep || inputs.sleep == '0' }}
+    runs-on: ${{ matrix.where }}
+    container: node:24-slim
+    services:
+      redis: { image: "redis:7-alpine" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: node -e "require('net').connect(6379,'redis').on('connect',()=>{console.log('SERVICE ok');process.exit(0)}).on('error',e=>{console.error(e.message);process.exit(1)})"
