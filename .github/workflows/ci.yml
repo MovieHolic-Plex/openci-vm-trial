@@ -1,0 +1,49 @@
+name: vm-trial
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sleep: { default: "0" }
+      jobs: { default: "[1]" }
+permissions:
+  contents: read
+jobs:
+  work:
+    name: work ${{ matrix.n }} on ${{ matrix.where }}
+    strategy:
+      fail-fast: false
+      matrix:
+        n: ${{ fromJSON(inputs.jobs || '[1]') }}
+        where: ${{ fromJSON(inputs.sleep && inputs.sleep != '0' && '["vm-trial"]' || '["vm-trial","ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.where }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24", cache-dependency-path: go.sum }
+      - run: go vet ./... && go test ./...
+      - id: main-cache
+        uses: actions/cache/restore@v4
+        with: { path: from-main, key: "scope-main-${{ matrix.where }}-v1" }
+      - id: pr-cache
+        uses: actions/cache/restore@v4
+        with: { path: from-pr, key: "scope-pr-${{ matrix.where }}-v1" }
+      - run: |
+          echo "SCOPE event=${{ github.event_name }} main-cache=${{ steps.main-cache.outputs.cache-hit || 'miss' }} pr-cache=${{ steps.pr-cache.outputs.cache-hit || 'miss' }}"
+          sudo apt-get install -y -q cowsay >/dev/null && docker run --rm hello-world | head -2
+          cat from-pr/f 2>/dev/null || true
+          sleep "${{ inputs.sleep || '0' }}"
+      - if: github.event_name == 'pull_request' && steps.pr-cache.outputs.cache-hit != 'true'
+        run: mkdir -p from-pr && echo "written by the pull request" > from-pr/f
+      - if: github.event_name == 'pull_request' && steps.pr-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: from-pr, key: "scope-pr-${{ matrix.where }}-v1" }
+      - if: github.event_name == 'push' && steps.main-cache.outputs.cache-hit != 'true'
+        run: mkdir -p from-main && echo "written by main" > from-main/f
+      - if: github.event_name == 'push' && steps.main-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: from-main, key: "scope-main-${{ matrix.where }}-v1" }
+      - uses: actions/upload-artifact@v4
+        with: { name: "out-${{ matrix.n }}-${{ matrix.where }}", path: go.mod }
